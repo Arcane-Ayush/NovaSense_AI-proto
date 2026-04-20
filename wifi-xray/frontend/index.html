@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NovaSense — WiFi People Counter</title>
+<meta name="description" content="Real-time WiFi CSI people counting using ESP32 and AI">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<style>
+  :root {
+    --bg: #050710; --panel: #0c0f1e; --panel2: #111827;
+    --border: rgba(99,179,237,0.10);
+    --accent: #38bdf8; --accent2: #818cf8;
+    --green: #34d399; --red: #f87171; --amber: #fbbf24; --orange: #fb923c;
+    --text: #e2e8f0; --muted: #4b5563;
+    --mono: 'Space Mono', monospace;
+    --sans: 'Inter', sans-serif;
+    /* count colors */
+    --c0: #34d399; --c1: #38bdf8; --c2: #fbbf24; --c3: #f87171;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: var(--sans); min-height: 100vh; overflow-x: hidden; }
+  body::before {
+    content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 100;
+    background: repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(56,189,248,0.012) 3px, rgba(56,189,248,0.012) 4px);
+  }
+
+  /* ── Header ── */
+  header { display:flex; align-items:center; justify-content:space-between; padding:14px 28px; border-bottom:1px solid var(--border); background:rgba(5,7,16,0.95); backdrop-filter:blur(10px); position:sticky; top:0; z-index:50; }
+  .logo { display:flex; align-items:center; gap:12px; }
+  .logo-icon { width:34px; height:34px; border:1.5px solid var(--accent); border-radius:8px; display:flex; align-items:center; justify-content:center; position:relative; overflow:hidden; }
+  .logo-icon::after { content:''; position:absolute; inset:0; background:radial-gradient(circle at 50% 120%, rgba(56,189,248,0.35), transparent 70%); animation:pulse-glow 2s ease-in-out infinite; }
+  @keyframes pulse-glow { 0%,100%{opacity:.5} 50%{opacity:1} }
+  .logo svg { z-index:1; position:relative; }
+  .logo-text h1 { font-family:var(--mono); font-size:14px; font-weight:700; color:var(--accent); letter-spacing:.08em; }
+  .logo-text p { font-size:10px; color:var(--muted); letter-spacing:.04em; }
+  .header-pills { display:flex; align-items:center; gap:12px; }
+  .pill { display:flex; align-items:center; gap:7px; padding:5px 13px; background:var(--panel); border:1px solid var(--border); border-radius:100px; font-family:var(--mono); font-size:10px; letter-spacing:.05em; }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--muted); }
+  .dot.live { background:var(--green); animation:blink 1.2s ease-in-out infinite; box-shadow:0 0 8px var(--green); }
+  .dot.error { background:var(--red); }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.35} }
+
+  /* ── Layout ── */
+  .main-grid { display:grid; grid-template-columns:1fr 340px; gap:16px; padding:20px 24px; max-width:1440px; margin:0 auto; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:14px; overflow:hidden; }
+  .panel-header { display:flex; align-items:center; justify-content:space-between; padding:11px 18px; border-bottom:1px solid var(--border); }
+  .panel-title { font-family:var(--mono); font-size:10px; color:var(--muted); letter-spacing:.1em; text-transform:uppercase; }
+
+  /* ── Left column: 3D room ── */
+  .room-panel { display:flex; flex-direction:column; }
+  #room-container { flex:1; width:100%; min-height:460px; background:#06080f; position:relative; cursor:grab; }
+  #room-container:active { cursor:grabbing; }
+  #heatmap-canvas { display:block; width:100%; height:110px; }
+
+  /* ── RIGHT COLUMN ── */
+  .right-col { display:flex; flex-direction:column; gap:14px; }
+
+  /* ── HERO: People Count ── */
+  .count-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 28px 24px 24px;
+    display: flex; flex-direction: column; align-items: center;
+    position: relative; overflow: hidden;
+    transition: border-color .4s;
+  }
+  .count-card::before {
+    content: '';
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 50% 0%, var(--glow-color, rgba(56,189,248,.08)), transparent 70%);
+    transition: --glow-color .4s;
+  }
+  .count-label { font-family:var(--mono); font-size:10px; color:var(--muted); letter-spacing:.14em; text-transform:uppercase; margin-bottom:14px; }
+  .count-number {
+    font-family: var(--mono);
+    font-size: 96px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--accent);
+    transition: color .4s, text-shadow .4s;
+    text-shadow: 0 0 40px rgba(56,189,248,.45);
+    min-width: 120px;
+    text-align: center;
+  }
+  .count-number.c0 { color:var(--c0); text-shadow:0 0 40px rgba(52,211,153,.5); }
+  .count-number.c1 { color:var(--c1); text-shadow:0 0 40px rgba(56,189,248,.5); }
+  .count-number.c2 { color:var(--c2); text-shadow:0 0 50px rgba(251,191,36,.55); }
+  .count-number.c3 { color:var(--c3); text-shadow:0 0 55px rgba(248,113,113,.6); }
+  .count-sublabel {
+    font-family:var(--mono); font-size:13px; color:var(--muted);
+    margin-top:10px; letter-spacing:.06em; transition:color .4s;
+    min-height:20px; text-align:center;
+  }
+
+  /* occupancy bar */
+  .occ-bar-wrap { width:100%; margin-top:18px; }
+  .occ-bar-track { display:flex; gap:6px; width:100%; }
+  .occ-seg {
+    flex:1; height:6px; border-radius:3px;
+    background:rgba(255,255,255,.07);
+    transition:background .4s, box-shadow .4s;
+  }
+  .occ-seg.active-0 { background:var(--c0); box-shadow:0 0 8px var(--c0); }
+  .occ-seg.active-1 { background:var(--c1); box-shadow:0 0 8px var(--c1); }
+  .occ-seg.active-2 { background:var(--c2); box-shadow:0 0 8px var(--c2); }
+  .occ-seg.active-3 { background:var(--c3); box-shadow:0 0 8px var(--c3); }
+  .occ-labels { display:flex; justify-content:space-between; margin-top:6px; }
+  .occ-lbl { font-family:var(--mono); font-size:9px; color:var(--muted); }
+
+  /* confidence bar */
+  .conf-wrap { width:100%; margin-top:14px; }
+  .conf-row { display:flex; justify-content:space-between; margin-bottom:5px; }
+  .conf-key { font-family:var(--mono); font-size:9px; color:var(--muted); letter-spacing:.07em; }
+  .conf-bar { height:3px; background:rgba(255,255,255,.06); border-radius:2px; overflow:hidden; }
+  .conf-fill { height:100%; background:linear-gradient(90deg,var(--accent2),var(--accent)); border-radius:2px; transition:width .4s ease; width:0%; }
+
+  /* ── Stats grid ── */
+  .stats-grid { display:grid; grid-template-columns:1fr 1fr; gap:1px; background:var(--border); border-radius:14px; overflow:hidden; }
+  .stat-box { background:var(--panel); padding:14px 16px; }
+  .stat-label { font-size:9px; color:var(--muted); font-family:var(--mono); letter-spacing:.08em; text-transform:uppercase; margin-bottom:5px; }
+  .stat-value { font-family:var(--mono); font-size:20px; font-weight:700; color:var(--accent); line-height:1; }
+  .stat-value.green { color:var(--green); }
+  .stat-value.amber { color:var(--amber); }
+  .stat-sub { font-size:10px; color:var(--muted); margin-top:3px; }
+
+  /* ── CSI chart ── */
+  #csi-canvas { display:block; width:100%; height:130px; background:transparent; }
+
+  /* ── Bottom bar ── */
+  .bottom-bar { display:flex; align-items:center; gap:20px; padding:9px 24px; border-top:1px solid var(--border); font-family:var(--mono); font-size:10px; color:var(--muted); letter-spacing:.05em; }
+  .bottom-bar span { color:var(--accent); }
+
+  @media(max-width:900px){ .main-grid{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-icon">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.5">
+        <path d="M1.5 8.5C5.5 4.5 10.5 2.5 12 2.5s6.5 2 10.5 6"/>
+        <path d="M5 12c1.9-1.9 4.3-3 7-3s5.1 1.1 7 3"/>
+        <path d="M8.5 15.5c.9-.9 2.2-1.5 3.5-1.5s2.6.6 3.5 1.5"/>
+        <circle cx="12" cy="19" r="1.5" fill="#38bdf8"/>
+      </svg>
+    </div>
+    <div class="logo-text">
+      <h1>NOVASENSE</h1>
+      <p>WiFi People Counter · CSI AI Engine</p>
+    </div>
+  </div>
+  <div class="header-pills">
+    <div class="pill"><div class="dot" id="conn-dot"></div><span id="conn-label">OFFLINE</span></div>
+    <div class="pill"><div class="dot live"></div><span id="fps-label">-- FPS</span></div>
+    <div class="pill" id="mode-pill"><span>SIM MODE</span></div>
+  </div>
+</header>
+
+<div class="main-grid">
+
+  <!-- Left: 3D room -->
+  <div class="panel room-panel">
+    <div class="panel-header">
+      <span class="panel-title">3D Spatial Environment (drag to rotate)</span>
+      <span id="detect-badge" style="font-family:var(--mono);font-size:10px;padding:3px 9px;border-radius:4px;background:rgba(52,211,153,.1);color:#34d399;letter-spacing:.05em">LIVE</span>
+    </div>
+    <div id="room-container"></div>
+    <div class="panel-header" style="border-top:1px solid var(--border);border-bottom:none;">
+      <span class="panel-title">Position Heatmap (last 5 s)</span>
+    </div>
+    <canvas id="heatmap-canvas"></canvas>
+  </div>
+
+  <!-- Right column -->
+  <div class="right-col">
+
+    <!-- HERO: People Count -->
+    <div class="count-card" id="count-card">
+      <div class="count-label">People Detected via WiFi</div>
+      <div class="count-number" id="count-number">—</div>
+      <div class="count-sublabel" id="count-sublabel">Waiting for signal…</div>
+
+      <!-- Occupancy segments -->
+      <div class="occ-bar-wrap">
+        <div class="occ-bar-track">
+          <div class="occ-seg" id="seg0"></div>
+          <div class="occ-seg" id="seg1"></div>
+          <div class="occ-seg" id="seg2"></div>
+          <div class="occ-seg" id="seg3"></div>
+        </div>
+        <div class="occ-labels">
+          <span class="occ-lbl">0</span>
+          <span class="occ-lbl">1</span>
+          <span class="occ-lbl">2</span>
+          <span class="occ-lbl">3+</span>
+        </div>
+      </div>
+
+      <!-- Confidence -->
+      <div class="conf-wrap">
+        <div class="conf-row">
+          <span class="conf-key">MODEL CONFIDENCE</span>
+          <span class="conf-key" id="conf-pct">—</span>
+        </div>
+        <div class="conf-bar"><div class="conf-fill" id="conf-fill"></div></div>
+      </div>
+    </div>
+
+    <!-- Stats -->
+    <div class="stats-grid">
+      <div class="stat-box"><div class="stat-label">Signal</div><div class="stat-value" id="rssi-val">—</div><div class="stat-sub">dBm RSSI</div></div>
+      <div class="stat-box"><div class="stat-label">Subcarriers</div><div class="stat-value green">56</div><div class="stat-sub">2.4 GHz band</div></div>
+      <div class="stat-box"><div class="stat-label">Position X</div><div class="stat-value amber" id="pos-x">—</div><div class="stat-sub">room units</div></div>
+      <div class="stat-box"><div class="stat-label">Position Y</div><div class="stat-value amber" id="pos-y">—</div><div class="stat-sub">room units</div></div>
+    </div>
+
+    <!-- CSI waveform -->
+    <div class="panel">
+      <div class="panel-header"><span class="panel-title">Real-Time CSI Amplitude (56 subcarriers)</span></div>
+      <canvas id="csi-canvas"></canvas>
+    </div>
+
+  </div>
+</div>
+
+<div class="bottom-bar">
+  NovaSense &nbsp;|&nbsp;
+  Source: <span id="src-label">—</span> &nbsp;|&nbsp;
+  Packets: <span id="pkt-count">0</span> &nbsp;|&nbsp;
+  Latency: <span id="latency-label">—</span> ms
+</div>
+
+<script>
+// ── State ──────────────────────────────────────────────────────────────────
+let ws = null, lastData = null, packetCount = 0, fpsCount = 0, lastFpsTime = Date.now();
+let heatPoints = []; const HEAT_MAX = 300;
+
+// ── Count color map ────────────────────────────────────────────────────────
+const COUNT_CFG = {
+  0:  { cls:'c0', label:'Empty Room',   glow:'rgba(52,211,153,.12)',  border:'rgba(52,211,153,.3)'  },
+  1:  { cls:'c1', label:'1 Person',     glow:'rgba(56,189,248,.12)',  border:'rgba(56,189,248,.3)'  },
+  2:  { cls:'c2', label:'2 People',     glow:'rgba(251,191,36,.12)',  border:'rgba(251,191,36,.3)'  },
+  3:  { cls:'c3', label:'3+ People',    glow:'rgba(248,113,113,.12)', border:'rgba(248,113,113,.3)' },
+  '-1':{ cls:'c1', label:'Calibrating…', glow:'rgba(56,189,248,.07)', border:'rgba(99,179,237,.1)'  },
+};
+
+// ── 3D Scene ───────────────────────────────────────────────────────────────
+const container = document.getElementById('room-container');
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x06080f, 0.014);
+
+const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
+camera.position.set(0, 30, 60);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setSize(container.clientWidth, container.clientHeight);
+renderer.setPixelRatio(window.devicePixelRatio);
+container.appendChild(renderer.domElement);
+
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.05;
+controls.maxPolarAngle = Math.PI / 2 - 0.05;
+
+const grid = new THREE.GridHelper(100, 50, 0x38bdf8, 0x38bdf8);
+grid.material.opacity = 0.12; grid.material.transparent = true; grid.position.y = -15;
+scene.add(grid);
+scene.add(new THREE.AmbientLight(0xffffff, 0.2));
+
+function createNode(color, x, z) {
+  const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(1.5, 0), new THREE.MeshBasicMaterial({ color, wireframe:true }));
+  mesh.position.set(x, -5, z);
+  mesh.add(Object.assign(new THREE.PointLight(color, 2, 30)));
+  scene.add(mesh); return mesh;
+}
+const routerNode = createNode(0x38bdf8, -40, 0);
+const espNode    = createNode(0x818cf8,  40, 0);
+
+const wallMat = new THREE.MeshBasicMaterial({ color:0x38bdf8, transparent:true, opacity:.08, wireframe:true });
+[[-10,-25],[-10,25]].forEach(([x,z]) => {
+  const w = new THREE.Mesh(new THREE.BoxGeometry(2,20,30), wallMat);
+  w.position.set(x,-5,z); scene.add(w);
+});
+
+// Skeleton Factory
+const EDGES = [[0,1],[0,2],[1,3],[2,4],[5,6],[5,7],[7,9],[6,8],[8,10],[5,11],[6,12],[11,12],[11,13],[13,15],[12,14],[14,16]];
+const jMat  = new THREE.MeshBasicMaterial({ color:0x34d399 });
+const bMat  = new THREE.LineBasicMaterial({ color:0x38bdf8, transparent:true, opacity:.8 });
+
+function createPerson() {
+  const joints = Array.from({length:17}, (_,i) => {
+    const m = new THREE.Mesh(i===0 ? new THREE.SphereGeometry(1.2,8,8) : new THREE.SphereGeometry(0.6,8,8), jMat);
+    scene.add(m); return m;
+  });
+  const bones = EDGES.map(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+    const l = new THREE.Line(g, bMat);
+    scene.add(l); return l;
+  });
+  return { joints, bones };
+}
+
+const people = [];
+
+window.addEventListener('resize', () => {
+  camera.aspect = container.clientWidth / container.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(container.clientWidth, container.clientHeight);
+});
+
+function update3D(data) {
+  if (!data?.person?.keypoints) return;
+  const kps = data.person.keypoints;
+  const mapX = x => (x - 400) / 10;
+  const mapY = y => -(y - 250) / 10;
+  const bz   = Math.sin(Date.now() * 0.001) * 5;
+  
+  // Determine how many skeletons to show
+  const count = data.count_num > 0 ? (data.count_num === 3 ? 3 : data.count_num) : 0;
+  
+  // Add or remove skeletons to match the count
+  while (people.length < count) people.push(createPerson());
+  while (people.length > count) {
+    const p = people.pop();
+    p.joints.forEach(j => { scene.remove(j); j.geometry.dispose(); });
+    p.bones.forEach(b => { scene.remove(b); b.geometry.dispose(); });
+  }
+
+  // Calculate horizontal offsets based on number of people
+  const offsets = count === 1 ? [0] : count === 2 ? [-15, 15] : [-20, 0, 20];
+  
+  // Update all active skeletons
+  people.forEach((person, idx) => {
+    const offsetX = offsets[idx] || 0;
+    // Offset the Z axis slightly so they don't clip perfectly if they overlap
+    const offsetZ = bz + (idx * 2); 
+    
+    kps.forEach((kp,i) => person.joints[i].position.set(mapX(kp.x) + offsetX, mapY(kp.y), offsetZ));
+    EDGES.forEach(([a,b], i) => {
+      const p = person.bones[i].geometry.attributes.position.array;
+      [p[0],p[1],p[2]] = [person.joints[a].position.x, person.joints[a].position.y, person.joints[a].position.z];
+      [p[3],p[4],p[5]] = [person.joints[b].position.x, person.joints[b].position.y, person.joints[b].position.z];
+      person.bones[i].geometry.attributes.position.needsUpdate = true;
+    });
+  });
+
+  routerNode.rotation.y += 0.02;
+  espNode.rotation.y    -= 0.02;
+}
+
+// ── WebSocket ──────────────────────────────────────────────────────────────
+function connect() {
+  ws = new WebSocket('ws://localhost:8000/ws');
+  ws.onopen  = () => { document.getElementById('conn-dot').className='dot live'; document.getElementById('conn-label').textContent='LIVE'; };
+  ws.onclose = () => { document.getElementById('conn-dot').className='dot error'; document.getElementById('conn-label').textContent='OFFLINE'; setTimeout(connect,3000); };
+  ws.onmessage = e => {
+    const data = JSON.parse(e.data);
+    lastData = data; packetCount++; fpsCount++;
+    document.getElementById('latency-label').textContent = Math.round(Date.now() - data.timestamp * 1000);
+    document.getElementById('pkt-count').textContent     = packetCount;
+    document.getElementById('src-label').textContent     = data.source.toUpperCase();
+    document.getElementById('mode-pill').querySelector('span').textContent = data.source === 'esp32' ? 'ESP32 HW' : 'SIM MODE';
+    updateUI(data);
+  };
+}
+
+// ── UI Update ──────────────────────────────────────────────────────────────
+function updateUI(data) {
+  const num = data.count_num ?? -1;
+  const cfg = COUNT_CFG[num] ?? COUNT_CFG[-1];
+
+  // Hero number
+  const numEl = document.getElementById('count-number');
+  numEl.className = 'count-number ' + cfg.cls;
+  numEl.textContent = num >= 0 ? (num === 3 ? '3+' : String(num)) : '?';
+
+  document.getElementById('count-sublabel').textContent = data.people_count ?? cfg.label;
+  document.getElementById('count-sublabel').style.color = '';
+
+  // Card glow
+  const card = document.getElementById('count-card');
+  card.style.borderColor = cfg.border;
+  card.style.setProperty('--glow-color', cfg.glow);
+
+  // Occupancy segments
+  [0,1,2,3].forEach(i => {
+    const seg = document.getElementById('seg'+i);
+    seg.className = 'occ-seg' + (i <= num ? ` active-${num === 3 ? 3 : num}` : '');
+  });
+
+  // Confidence
+  const conf = Math.round((data.person?.confidence ?? 0) * 100);
+  document.getElementById('conf-fill').style.width = conf + '%';
+  document.getElementById('conf-pct').textContent  = conf + '%';
+
+  // Stats
+  document.getElementById('rssi-val').textContent = data.signal_strength ?? '—';
+  document.getElementById('pos-x').textContent    = Math.round(data.person?.x_room ?? 0);
+  document.getElementById('pos-y').textContent    = Math.round(data.person?.y_room ?? 0);
+
+  // Heatmap data
+  if (data.person) {
+    heatPoints.push({ x: data.person.x_room, y: data.person.y_room });
+    if (heatPoints.length > HEAT_MAX) heatPoints.shift();
+  }
+}
+
+// ── CSI Canvas ─────────────────────────────────────────────────────────────
+const csiCanvas = document.getElementById('csi-canvas');
+const cctx = csiCanvas.getContext('2d');
+function drawCSI(csi) {
+  const W = csiCanvas.offsetWidth, H = 130;
+  csiCanvas.width = W; csiCanvas.height = H;
+  cctx.clearRect(0,0,W,H);
+  if (!csi) return;
+  const amp = csi.display_amplitude || csi.amplitude, n = amp.length, bw = W/n;
+  amp.forEach((v,i) => {
+    const bh = v * (H-16);
+    const hue = 195 + (i/n)*60;
+    cctx.fillStyle = `hsla(${hue},80%,62%,0.82)`;
+    cctx.fillRect(i*bw, H-bh-8, bw-1, bh);
+  });
+  cctx.fillStyle='rgba(100,116,139,.7)'; cctx.font='9px Space Mono';
+  cctx.fillText('0',4,H-2); cctx.fillText('55',W-18,H-2);
+}
+
+// ── Heatmap ─────────────────────────────────────────────────────────────────
+const heatCanvas = document.getElementById('heatmap-canvas');
+const hctx = heatCanvas.getContext('2d');
+function drawHeatmap() {
+  const W = heatCanvas.offsetWidth, H = 110;
+  heatCanvas.width=W; heatCanvas.height=H;
+  hctx.clearRect(0,0,W,H);
+  heatPoints.forEach((pt,idx) => {
+    const age = idx/heatPoints.length;
+    const x=(pt.x/800)*W, y=(pt.y/500)*H;
+    const g=hctx.createRadialGradient(x,y,0,x,y,20);
+    g.addColorStop(0,`rgba(56,189,248,${age*0.38})`);
+    g.addColorStop(1,'rgba(56,189,248,0)');
+    hctx.fillStyle=g; hctx.beginPath(); hctx.arc(x,y,20,0,Math.PI*2); hctx.fill();
+  });
+}
+
+// ── Render loop ────────────────────────────────────────────────────────────
+function render() {
+  controls.update();
+  update3D(lastData);
+  renderer.render(scene, camera);
+  if (lastData) drawCSI(lastData.csi);
+  drawHeatmap();
+  const now = Date.now();
+  if (now - lastFpsTime > 1000) {
+    document.getElementById('fps-label').textContent = fpsCount + ' FPS';
+    fpsCount = 0; lastFpsTime = now;
+  }
+  requestAnimationFrame(render);
+}
+
+connect();
+render();
+</script>
+</body>
+</html>
