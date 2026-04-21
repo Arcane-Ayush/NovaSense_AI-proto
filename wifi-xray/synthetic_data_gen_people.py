@@ -48,11 +48,17 @@ PROFILES = {
         "base_variance": 0.12,
         "spatial_coupling": 0.55,
     },
-    "3plus_people": {
-        "freqs": [None, None, None],  # three+ people → total chaos
-        "noise_level": 0.11,
-        "base_variance": 0.22,
-        "spatial_coupling": 0.80,
+    "3_people": {
+        "freqs": [None, None, None],
+        "noise_level": 0.10,
+        "base_variance": 0.18,
+        "spatial_coupling": 0.70,
+    },
+    "4plus_people": {
+        "freqs": [None, None, None, None],
+        "noise_level": 0.13,
+        "base_variance": 0.24,
+        "spatial_coupling": 0.85,
     },
 }
 

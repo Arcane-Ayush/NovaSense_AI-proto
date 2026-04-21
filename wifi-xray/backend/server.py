@@ -42,7 +42,7 @@ except Exception as e:
     print(f"WARNING: Could not load {MODEL_PATH}. Train your model first!")
 
 # People-count class labels (must match training order in train_model.py)
-PEOPLE_CLASSES = ["0 people", "1 person", "2 people", "3+ people"]
+PEOPLE_CLASSES = ["0 people", "1 person", "2 people", "3 people", "4+ people"]
 
 def classify_occupancy_ml(features: dict, action_history: list) -> str:
     """Run ONNX inference and return a people-count label."""
@@ -62,100 +62,20 @@ def classify_occupancy_ml(features: dict, action_history: list) -> str:
     if len(action_history) > 10:
         action_history.pop(0)
 
-    # Input tensor: (1 batch, 10 seq_len, 58 features)
+    # Input tensor: (1 batch, 10 seq_len, 54 features)
     input_data = np.array([action_history], dtype=np.float32)
     ort_inputs = {ort_session.get_inputs()[0].name: input_data}
     ort_outs   = ort_session.run(None, ort_inputs)
 
-    predicted_idx = int(np.argmax(ort_outs[0]))
-    return PEOPLE_CLASSES[predicted_idx]
-
-
-# ─── Body keypoints (COCO format, 17 joints) ───────────────────────────────
-KEYPOINT_NAMES = [
-    "nose", "left_eye", "right_eye", "left_ear", "right_ear",
-    "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
-    "left_wrist", "right_wrist", "left_hip", "right_hip",
-    "left_knee", "right_knee", "left_ankle", "right_ankle"
-]
-
-SKELETON_EDGES = [
-    (0,1),(0,2),(1,3),(2,4),           # face
-    (5,6),                              # shoulders
-    (5,7),(7,9),(6,8),(8,10),          # arms
-    (5,11),(6,12),(11,12),             # torso
-    (11,13),(13,15),(12,14),(14,16),   # legs
-]
-
-class PersonSimulator:
-    """Simulates the visual skeleton. Now takes direction from the AI."""
-    def __init__(self, room_w=800, room_h=500):
-        self.room_w = room_w
-        self.room_h = room_h
-        self.t = 0
-        self.base_x = room_w * 0.5
-        self.base_y = room_h * 0.5
-        self.walk_phase = 0
-        self.direction = random.uniform(0, 2 * math.pi)
-        self.speed = 1.2
-        self.person_height = 140
-
-    def update(self, ai_predicted_action: str):
-        self.t += 1
-        
-        # Move base position based on what the AI thinks is happening
-        if ai_predicted_action == "walking":
-            self.walk_phase += 0.15
-            self.base_x += math.cos(self.direction) * self.speed
-            self.base_y += math.sin(self.direction) * self.speed * 0.4
-            margin = 80
-            if self.base_x < margin or self.base_x > self.room_w - margin:
-                self.direction = math.pi - self.direction + random.uniform(-0.3, 0.3)
-            if self.base_y < margin or self.base_y > self.room_h - margin:
-                self.direction = -self.direction + random.uniform(-0.3, 0.3)
-            self.base_x = max(margin, min(self.room_w - margin, self.base_x))
-            self.base_y = max(margin, min(self.room_h - margin, self.base_y))
-        elif ai_predicted_action == "waving":
-            self.walk_phase += 0.05
-        else:
-            self.walk_phase += 0.02
-
-        return self.get_keypoints(ai_predicted_action)
-
-    def get_keypoints(self, a: str):
-        cx, cy, h, wp = self.base_x, self.base_y, self.person_height, self.walk_phase
-        bob = math.sin(wp * 2) * (4 if a == "walking" else 0.5)
-        pts = {}
-
-        # Head & Shoulders
-        pts[0]  = (cx, cy - h*0.5 + bob)
-        pts[1]  = (cx - 6, cy - h*0.52 + bob)
-        pts[2]  = (cx + 6, cy - h*0.52 + bob)
-        pts[3]  = (cx - 10, cy - h*0.48 + bob)
-        pts[4]  = (cx + 10, cy - h*0.48 + bob)
-        pts[5]  = (cx - h*0.18, cy - h*0.3 + bob)
-        pts[6]  = (cx + h*0.18, cy - h*0.3 + bob)
-
-        # Arms
-        arm_swing = math.sin(wp) * (15 if a == "walking" else 0)
-        wave_r = math.sin(wp * 3) * (30 if a == "waving" else 0)
-        pts[7]  = (cx - h*0.25 + arm_swing, cy - h*0.12)
-        pts[8]  = (cx + h*0.25 - arm_swing, cy - h*0.12)
-        pts[9]  = (cx - h*0.28 + arm_swing*1.5, cy)
-        pts[10] = (cx + h*0.28 - arm_swing*1.5 + wave_r, cy - h*0.2 + wave_r * 0.5)
-
-        # Torso & Legs
-        pts[11] = (cx - h*0.1, cy + h*0.1 + bob)
-        pts[12] = (cx + h*0.1, cy + h*0.1 + bob)
-        leg_l = math.sin(wp) * (12 if a == "walking" else 0)
-        leg_r = math.sin(wp + math.pi) * (12 if a == "walking" else 0)
-        sit_offset = h*0.15 if a == "sitting" else 0
-        pts[13] = (cx - h*0.12 + leg_l, cy + h*0.28 + sit_offset)
-        pts[14] = (cx + h*0.12 + leg_r, cy + h*0.28 + sit_offset)
-        pts[15] = (cx - h*0.14 + leg_l*1.5, cy + h*0.46 + sit_offset)
-        pts[16] = (cx + h*0.14 + leg_r*1.5, cy + h*0.46 + sit_offset)
-
-        return [{"x": float(pts[i][0]), "y": float(pts[i][1]), "name": KEYPOINT_NAMES[i], "confidence": 0.95} for i in range(17)]
+    # Calculate real confidence using Softmax
+    logits = ort_outs[0][0] # first batch
+    exp_logits = np.exp(logits - np.max(logits)) # stability
+    probabilities = exp_logits / np.sum(exp_logits)
+    
+    predicted_idx = int(np.argmax(probabilities))
+    confidence = float(np.max(probabilities))
+    
+    return PEOPLE_CLASSES[predicted_idx], confidence
 
 
 class CSISimulator:
@@ -198,7 +118,6 @@ class CSISimulator:
         return {"amplitude": amplitude, "phase": phase, "n_people_sim": self.n_people}
 
 # ─── Global state ────────────────────────────────────────────────────────────
-simulator          = PersonSimulator()
 csi_sim            = CSISimulator()
 feature_extractor  = CSIFeatureExtractor()
 connected_clients: list[WebSocket] = []
@@ -265,44 +184,50 @@ async def websocket_endpoint(ws: WebSocket):
             features = feature_extractor.get_features()
 
             # 3. AI people-count prediction
+            confidence = 0.0
             if SOURCE_MODE == "simulated":
-                sim_count = min(3, csi.get("n_people_sim", 0))
+                sim_count = min(4, csi.get("n_people_sim", 0))
                 people_count = PEOPLE_CLASSES[sim_count]
+                confidence = 0.99
             else:
                 if USE_OVERRIDE:
                     score = features.get("motion_score", 0)
                     if score < 0.0015:   people_count = "0 people"
                     elif score < 0.008:  people_count = "1 person"
                     elif score < 0.025:  people_count = "2 people"
-                    else:                people_count = "3+ people"
+                    elif score < 0.050:  people_count = "3 people"
+                    else:                people_count = "4+ people"
+                    confidence = 0.85 # Arbitrary high confidence for override
                 else:
                     if ML_ENABLED:
-                        people_count = classify_occupancy_ml(features, action_history)
+                        res = classify_occupancy_ml(features, action_history)
+                        if isinstance(res, tuple):
+                            people_count, confidence = res
+                        else:
+                            people_count = res
+                            confidence = 0.0
                     else:
                         people_count = "TRAIN_MODEL_FIRST"
+                        confidence = 0.0
 
-            # Numeric count for the frontend gauge (0/1/2/3)
-            count_map = {"0 people": 0, "1 person": 1, "2 people": 2, "3+ people": 3,
-                         "gathering_data...": -1, "unknown": -1, "TRAIN_MODEL_FIRST": -1}
+            # Numeric count for the frontend gauge (0-4)
+            count_map = {
+                "0 people": 0, "1 person": 1, "2 people": 2, "3 people": 3, 
+                "4+ people": 4,
+                "gathering_data...": -1, "unknown": -1, "TRAIN_MODEL_FIRST": -1
+            }
             count_num = count_map.get(people_count, -1)
 
-            # 4. Update visual skeleton
-            keypoints = simulator.update("walking" if count_num > 0 else "standing")
-
-            # 5. Push payload to frontend
+            # 4. Push payload to frontend
             payload = {
                 "timestamp":      time.time(),
                 "source":         SOURCE_MODE,
-                "people_count":   people_count,    # human-readable label
-                "count_num":      count_num,        # integer 0-3 (or -1 if unknown)
-                "action":         people_count,     # kept for backward compat
+                "people_count":   people_count,    
+                "count_num":      count_num,        
+                "motion_score":   float(features.get("motion_score", 0)),
                 "person": {
                     "detected":    count_num > 0,
-                    "confidence":  0.94 if ML_ENABLED else 0.0,
-                    "x_room":      float(simulator.base_x),
-                    "y_room":      float(simulator.base_y),
-                    "keypoints":   keypoints,
-                    "edges":       SKELETON_EDGES,
+                    "confidence":  confidence,
                 },
                 "csi":            csi,
                 "signal_strength": round(random.uniform(-65, -45), 1),

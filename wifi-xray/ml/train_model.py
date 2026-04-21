@@ -36,7 +36,7 @@ class CSINet(nn.Module):
                   features = motion_score + dominant_freq + 56 amp_var subcarriers
     Output shape: (batch, 4)  — logits for 0/1/2/3+ people
     """
-    def __init__(self, num_classes=4):
+    def __init__(self, num_classes=5):
         super(CSINet, self).__init__()
         # Conv1D over the feature dimension to extract subcarrier patterns
         self.conv1 = nn.Conv1d(in_channels=1, out_channels=32, kernel_size=5, padding=2)
@@ -97,7 +97,8 @@ def load_data(seq_len: int = 10):
         ("0_people",      0),
         ("1_person",      1),
         ("2_people",      2),
-        ("3plus_people",  3),
+        ("3_people",      3),
+        ("4plus_people",  4),
     ]
 
     X, y = [], []
@@ -143,7 +144,7 @@ def load_data(seq_len: int = 10):
 # ─── 3. Training Loop ─────────────────────────────────────────────────────────
 def train():
     SEQ_LEN    = 10
-    EPOCHS     = 25
+    EPOCHS     = 30
     BATCH_SIZE = 64
     LR         = 3e-4
 
@@ -155,12 +156,12 @@ def train():
     n_samples = len(X)
     print(f"\nTotal sequences: {n_samples:,}")
     print(f"Input shape:     {tuple(X.shape)}")
-    print(f"Classes:         0/1/2/3+ people")
+    print(f"Classes:         0/1/2/3/4+ people")
     print(f"Features/frame:  54  (motion_score + dominant_freq + 52 amp_var)")
     print(f"\nStarting training ({EPOCHS} epochs, batch={BATCH_SIZE}, lr={LR})...")
     print("─" * 50)
 
-    model     = CSINet(num_classes=4)
+    model     = CSINet(num_classes=5)
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.Adam(model.parameters(), lr=LR, weight_decay=1e-4)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)

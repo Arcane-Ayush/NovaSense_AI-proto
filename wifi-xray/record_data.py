@@ -17,10 +17,14 @@ def record_training_data():
     print("  0: 0_people (Empty Room)")
     print("  1: 1_person")
     print("  2: 2_people")
-    print("  3: 3plus_people")
+    print("  3: 3_people")
+    print("  4: 4plus_people")
     
-    choice = input("\nEnter the number of the class you want to record (0-3): ").strip()
-    class_map = {"0": "0_people", "1": "1_person", "2": "2_people", "3": "3plus_people"}
+    choice = input("\nEnter the number of the class you want to record (0-4): ").strip()
+    class_map = {
+        "0": "0_people", "1": "1_person", "2": "2_people", 
+        "3": "3_people", "4": "4plus_people"
+    }
     
     if choice not in class_map:
         print("Invalid choice. Exiting.")
