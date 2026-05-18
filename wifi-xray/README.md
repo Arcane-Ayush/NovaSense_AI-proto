@@ -16,7 +16,7 @@ No cameras. No special sensors. Just a ~₹700 ESP32 board and your router.
 ### 1. Install Python dependencies
 ```bash
 cd backend
-pip install fastapi uvicorn websockets numpy scipy
+pip install fastapi uvicorn websockets numpy
 ```
 
 ### 2. Start the server

@@ -16,7 +16,7 @@ Install extras: pip install pyserial
 """
 
 import serial
-import json
+
 import re
 import threading
 import queue
@@ -126,68 +126,3 @@ def get_latest_csi():
     return latest
 
 
-# ─── Motion detection from CSI ───────────────────────────────────────────────
-class MotionDetector:
-    """
-    Simple variance-based motion detector.
-    When a person moves, CSI amplitude variance spikes across subcarriers.
-    """
-
-    def __init__(self, window=30, threshold=0.008):
-        self.window = window
-        self.threshold = threshold
-        self.history = []  # rolling buffer of amplitude arrays
-
-    def update(self, amplitude: list) -> dict:
-        self.history.append(amplitude)
-        if len(self.history) > self.window:
-            self.history.pop(0)
-
-        if len(self.history) < 5:
-            return {"motion": False, "score": 0.0, "direction": None}
-
-        arr = np.array(self.history)  # shape: (window, 56)
-        variance = np.var(arr, axis=0)  # variance per subcarrier
-        mean_var = float(np.mean(variance))
-
-        # Find which subcarriers are most disturbed (helps with direction)
-        peak_idx = int(np.argmax(variance))
-        direction = "left" if peak_idx < 28 else "right"
-
-        return {
-            "motion": mean_var > self.threshold,
-            "score": round(min(mean_var / self.threshold, 1.0), 3),
-            "direction": direction if mean_var > self.threshold else None,
-            "variance_profile": variance.tolist(),
-        }
-
-
-# ─── Integration instructions ────────────────────────────────────────────────
-INTEGRATION_GUIDE = """
-HOW TO SWAP SIMULATOR → REAL ESP32 IN server.py
-================================================
-
-1. Import this module in server.py:
-       from esp32_reader import start_esp32_reader, get_latest_csi, MotionDetector
-
-2. At startup, call:
-       start_esp32_reader()
-       detector = MotionDetector()
-
-3. In the WebSocket loop, replace:
-       csi = csi_sim.get_csi(has_motion)
-   with:
-       raw = get_latest_csi()
-       if raw:
-           motion_info = detector.update(raw["amplitude"])
-           csi = raw
-       else:
-           csi = csi_sim.get_csi(False)  # fallback
-
-4. Change SOURCE_MODE = "esp32"
-
-That's it! The frontend receives the same JSON format either way.
-"""
-
-if __name__ == "__main__":
-    print(INTEGRATION_GUIDE)
